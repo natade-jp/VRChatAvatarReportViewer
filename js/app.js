@@ -74,18 +74,12 @@ function renderApp() {
     button.classList.toggle("active", button.dataset.section === state.viewerSection);
   });
 
-  if (state.mode === "viewer") {
-    contentView.innerHTML = renderViewerSection(getSelectedReport(), state.viewerSection);
-  } else {
-    contentView.innerHTML = renderComparison(
-      state.reports,
-      compareCategory.value,
-      {
+  contentView.innerHTML = state.mode === "viewer"
+    ? renderViewerSection(getSelectedReport(), state.viewerSection)
+    : renderComparison(state.reports, compareCategory.value, {
         differencesOnly: differencesOnly.checked,
         includeRawProperties: includeRawProperties.checked
-      }
-    );
-  }
+      });
 }
 
 /**
@@ -104,6 +98,7 @@ function renderReportList() {
     <div class="report-item ${report.id === state.selectedReportId ? "active" : ""}" data-report-id="${escapeHtml(report.id)}">
       <strong>${escapeHtml(report.label)}</strong>
       <span>${escapeHtml(report.fileName)}</span>
+      <span>Avatar: ${escapeHtml(report.data?.avatarName || "—")}</span>
     </div>`).join("");
 
   reportList.querySelectorAll(".report-item").forEach(item => {
@@ -130,11 +125,7 @@ dropZone.addEventListener("dragover", event => {
   event.preventDefault();
   dropZone.classList.add("dragover");
 });
-
-dropZone.addEventListener("dragleave", () => {
-  dropZone.classList.remove("dragover");
-});
-
+dropZone.addEventListener("dragleave", () => dropZone.classList.remove("dragover"));
 dropZone.addEventListener("drop", async event => {
   event.preventDefault();
   dropZone.classList.remove("dragover");
@@ -147,7 +138,6 @@ document.querySelectorAll(".mode-button").forEach(button => {
     renderApp();
   });
 });
-
 document.querySelectorAll("#viewerNav button").forEach(button => {
   button.addEventListener("click", () => {
     state.viewerSection = button.dataset.section;

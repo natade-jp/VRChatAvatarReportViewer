@@ -21,23 +21,10 @@ function stableStringify(value) {
   if (value === undefined) return "__undefined__";
   if (value === null) return "null";
   if (typeof value !== "object") return JSON.stringify(value);
-
-  if (Array.isArray(value)) {
-    return "[" + value.map(stableStringify).join(",") + "]";
-  }
+  if (Array.isArray(value)) return "[" + value.map(stableStringify).join(",") + "]";
 
   const keys = Object.keys(value).sort();
   return "{" + keys.map(key => JSON.stringify(key) + ":" + stableStringify(value[key])).join(",") + "}";
-}
-
-/**
- * 入れ子Objectから指定Pathの値を取得
- * @param {*} object 参照元Object
- * @param {string} path ドット区切りPath
- * @returns {*} Pathに対応する値
- */
-function getByPath(object, path) {
-  return path.split(".").reduce((current, key) => current?.[key], object);
 }
 
 /**
@@ -120,23 +107,21 @@ function flattenObject(value, prefix = "", output = {}) {
 }
 
 /**
- * 配列要素を比較用キーでMapへ変換
- * @param {Array} items 変換対象の配列
- * @param {Function} keySelector キー生成関数
- * @returns {Map<string, *>} 比較用Map
+ * 数値を0〜1の範囲へ制限
+ * @param {number} value 数値
+ * @returns {number} 0〜1へ制限した数値
  */
-function mapByKey(items, keySelector) {
-  const result = new Map();
-  (items || []).forEach((item, index) => {
-    let key = keySelector(item, index);
-    if (!key) key = `#${index}`;
+function clamp01(value) {
+  return Math.max(0, Math.min(1, value));
+}
 
-    let unique = key;
-    let suffix = 2;
-    while (result.has(unique)) {
-      unique = `${key} (${suffix++})`;
-    }
-    result.set(unique, item);
-  });
-  return result;
+/**
+ * 文字列の末尾要素を取得
+ * @param {string} path Path
+ * @returns {string} 末尾要素
+ */
+function pathLeaf(path) {
+  const normalized = String(path || "").replaceAll("\\", "/").replace(/\/+$/, "");
+  const parts = normalized.split("/");
+  return parts.at(-1) || "";
 }

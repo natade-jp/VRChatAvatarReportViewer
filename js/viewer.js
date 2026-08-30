@@ -5,36 +5,23 @@
  * @returns {string} 表示用HTML
  */
 function renderViewerSection(report, section) {
-  if (!report) {
-    return '<div class="empty-message">レポートを選択してください</div>';
-  }
+  if (!report) return '<div class="empty-message">レポートを選択してください</div>';
 
   const data = report.data;
-
   switch (section) {
-    case "summary":
-      return renderSummary(data.summary || {});
-    case "hierarchy":
-      return renderHierarchy(data.hierarchy);
+    case "summary": return renderSummary(data.summary || {});
+    case "hierarchy": return renderHierarchy(data.hierarchy);
     case "meshes":
-      return renderObjectCollection("Skinned Mesh Renderer", data.skinnedMeshes || [])
-        + renderObjectCollection("Mesh Renderer", data.staticMeshes || []);
-    case "materials":
-      return renderObjectCollection("Material", data.materials || []);
-    case "textures":
-      return renderObjectCollection("Texture", data.textures || []);
-    case "animators":
-      return renderObjectCollection("Animator", data.animators || []);
-    case "vrchat":
-      return renderVRChat(data.vrchat || {});
-    case "components":
-      return renderObjectCollection("Components", data.components || []);
-    case "environment":
-      return renderGenericObject("Environment", data.environment || {});
-    case "raw":
-      return `<pre class="raw-json">${escapeHtml(JSON.stringify(data, null, 2))}</pre>`;
-    default:
-      return '<div class="empty-message">表示できる情報がありません</div>';
+      return renderObjectCollection("Skinned Mesh Renderer", data.skinnedMeshRenderers || [])
+        + renderObjectCollection("Mesh Renderer", data.staticMeshRenderers || []);
+    case "materials": return renderObjectCollection("Material", data.materials || []);
+    case "textures": return renderObjectCollection("Texture", data.textures || []);
+    case "animators": return renderObjectCollection("Animator", data.animators || []);
+    case "vrchat": return renderVRChat(data.vrchat || {}, report);
+    case "components": return renderObjectCollection("Components", data.components || []);
+    case "environment": return renderGenericObject("Environment", data.environment || {});
+    case "raw": return `<pre class="raw-json">${escapeHtml(JSON.stringify(data, null, 2))}</pre>`;
+    default: return '<div class="empty-message">表示できる情報がありません</div>';
   }
 }
 
@@ -44,9 +31,7 @@ function renderViewerSection(report, section) {
  * @returns {string} 表示用HTML
  */
 function renderSummary(summary) {
-  const entries = Object.entries(summary)
-    .filter(([, value]) => typeof value !== "object" || value === null);
-
+  const entries = Object.entries(summary).filter(([, value]) => typeof value !== "object" || value === null);
   const metrics = entries.map(([key, value]) => `
     <div class="metric">
       <div class="label">${escapeHtml(key)}</div>
@@ -58,12 +43,7 @@ function renderSummary(summary) {
     .map(([key, value]) => renderGenericObject(key, value))
     .join("");
 
-  return `
-    <div class="card">
-      <div class="card-header">Summary</div>
-      <div class="card-body"><div class="metric-grid">${metrics}</div></div>
-    </div>
-    ${objects}`;
+  return `<div class="card"><div class="card-header">Summary</div><div class="card-body"><div class="metric-grid">${metrics}</div></div></div>${objects}`;
 }
 
 /**
@@ -72,17 +52,8 @@ function renderSummary(summary) {
  * @returns {string} 表示用HTML
  */
 function renderHierarchy(node) {
-  if (!node) {
-    return '<div class="empty-message">Hierarchy情報がありません</div>';
-  }
-
-  return `
-    <div class="card">
-      <div class="card-header">Hierarchy</div>
-      <div class="card-body">
-        <ul class="tree">${renderHierarchyNode(node)}</ul>
-      </div>
-    </div>`;
+  if (!node) return '<div class="empty-message">Hierarchy情報がありません</div>';
+  return `<div class="card"><div class="card-header">Hierarchy</div><div class="card-body"><ul class="tree">${renderHierarchyNode(node)}</ul></div></div>`;
 }
 
 /**
@@ -91,18 +62,17 @@ function renderHierarchy(node) {
  * @returns {string} 表示用HTML
  */
 function renderHierarchyNode(node) {
-  const name = node.name || node.gameObjectName || "(unnamed)";
-  const path = node.path || node.hierarchyPath || "";
-  const components = node.components || node.componentTypes || [];
+  const name = node.name || "(unnamed)";
+  const path = node.path || "";
+  const components = node.componentTypes || [];
   const children = node.children || [];
 
-  return `
-    <li>
-      <span class="tree-label">${escapeHtml(name)}</span>
-      ${path ? `<span class="badge">${escapeHtml(path)}</span>` : ""}
-      ${components.length ? `<span class="badge">${components.length} components</span>` : ""}
-      ${children.length ? `<ul class="tree">${children.map(renderHierarchyNode).join("")}</ul>` : ""}
-    </li>`;
+  return `<li>
+    <span class="tree-label">${escapeHtml(name)}</span>
+    ${path ? `<span class="badge">${escapeHtml(path)}</span>` : ""}
+    ${components.length ? `<span class="badge">${components.length} components</span>` : ""}
+    ${children.length ? `<ul class="tree">${children.map(renderHierarchyNode).join("")}</ul>` : ""}
+  </li>`;
 }
 
 /**
@@ -112,44 +82,26 @@ function renderHierarchyNode(node) {
  * @returns {string} 表示用HTML
  */
 function renderObjectCollection(title, items) {
-  if (!items || items.length === 0) {
-    return `
-      <div class="card">
-        <div class="card-header">${escapeHtml(title)}</div>
-        <div class="card-body empty-message">情報がありません</div>
-      </div>`;
-  }
+  if (!items?.length) return `<div class="card"><div class="card-header">${escapeHtml(title)}</div><div class="card-body empty-message">情報がありません</div></div>`;
 
   const body = items.map((item, index) => {
-    const label = item.gameObjectPath
-      || item.name
-      || item.mesh?.name
-      || item.assetPath
-      || `${title} ${index + 1}`;
-
-    return `
-      <details>
-        <summary>${escapeHtml(label)}</summary>
-        <div class="details-content">${renderKeyValueTable(item)}</div>
-      </details>`;
+    const label = item.path || item.gameObjectPath || item.name || item.mesh?.name || item.assetPath || `${title} ${index + 1}`;
+    return `<details><summary>${escapeHtml(label)}</summary><div class="details-content">${renderKeyValueTable(item)}</div></details>`;
   }).join("");
 
-  return `
-    <div class="card">
-      <div class="card-header">${escapeHtml(title)} <span class="badge">${items.length}</span></div>
-      <div class="card-body">${body}</div>
-    </div>`;
+  return `<div class="card"><div class="card-header">${escapeHtml(title)} <span class="badge">${items.length}</span></div><div class="card-body">${body}</div></div>`;
 }
 
 /**
  * VRChat専用セクションを表示
  * @param {Object} vrchat VRChat情報
+ * @param {Object} report Avatar Report
  * @returns {string} 表示用HTML
  */
-function renderVRChat(vrchat) {
+function renderVRChat(vrchat, report) {
   return [
     renderObjectCollection("VRC Avatar Descriptor", vrchat.avatarDescriptors || []),
-    renderPhysBones(vrchat.physBones || []),
+    renderPhysBones(vrchat.physBones || [], report),
     renderObjectCollection("VRC PhysBone Collider", vrchat.physBoneColliders || [])
   ].join("");
 }
@@ -157,12 +109,11 @@ function renderVRChat(vrchat) {
 /**
  * PhysBoneをVRChat Inspectorに近いグループで表示
  * @param {Array} physBones PhysBone一覧
+ * @param {Object} report Avatar Report
  * @returns {string} 表示用HTML
  */
-function renderPhysBones(physBones) {
-  if (!physBones.length) {
-    return renderObjectCollection("VRC PhysBone", []);
-  }
+function renderPhysBones(physBones, report) {
+  if (!physBones.length) return renderObjectCollection("VRC PhysBone", []);
 
   const groups = [
     ["Transforms", ["rootTransform", "ignoreTransforms", "endpointPosition", "multiChildType"]],
@@ -175,29 +126,20 @@ function renderPhysBones(physBones) {
   ];
 
   const body = physBones.map((bone, index) => {
+    const root = normalizeHierarchyPath(report, propertyNodeValue(bone.rootTransform));
     const sections = groups.map(([name, keys]) => {
-      const rows = keys
-        .filter(key => bone[key] != null)
-        .map(key => `<tr><th>${escapeHtml(key)}</th><td>${escapeHtml(formatValue(propertyNodeValue(bone[key])))}</td></tr>`)
-        .join("");
-
-      return rows ? `
-        <h4>${escapeHtml(name)}</h4>
-        <table class="kv-table"><tbody>${rows}</tbody></table>` : "";
+      const rows = keys.filter(key => bone[key] != null).map(key => {
+        let value = propertyNodeValue(bone[key]);
+        if (key === "rootTransform" && typeof value === "string") value = normalizeHierarchyPath(report, value);
+        return `<tr><th>${escapeHtml(key)}</th><td>${escapeHtml(formatValue(value))}</td></tr>`;
+      }).join("");
+      return rows ? `<h4>${escapeHtml(name)}</h4><table class="kv-table"><tbody>${rows}</tbody></table>` : "";
     }).join("");
 
-    return `
-      <details>
-        <summary>${escapeHtml(bone.gameObjectPath || `PhysBone ${index + 1}`)}</summary>
-        <div class="details-content">${sections}</div>
-      </details>`;
+    return `<details><summary>${escapeHtml(root || bone.gameObjectPath || `PhysBone ${index + 1}`)}</summary><div class="details-content">${sections}</div></details>`;
   }).join("");
 
-  return `
-    <div class="card">
-      <div class="card-header">VRC PhysBone <span class="badge">${physBones.length}</span></div>
-      <div class="card-body">${body}</div>
-    </div>`;
+  return `<div class="card"><div class="card-header">VRC PhysBone <span class="badge">${physBones.length}</span></div><div class="card-body">${body}</div></div>`;
 }
 
 /**
@@ -206,15 +148,12 @@ function renderPhysBones(physBones) {
  * @returns {string} 表示用HTML
  */
 function renderKeyValueTable(value) {
-  if (value == null || typeof value !== "object") {
-    return escapeHtml(formatValue(value));
-  }
+  if (value == null || typeof value !== "object") return escapeHtml(formatValue(value));
 
   const rows = Object.entries(value).map(([key, item]) => {
-    const display = (item != null && typeof item === "object")
+    const display = item != null && typeof item === "object"
       ? `<pre class="raw-json">${escapeHtml(JSON.stringify(item, null, 2))}</pre>`
       : escapeHtml(formatValue(item));
-
     return `<tr><th>${escapeHtml(key)}</th><td>${display}</td></tr>`;
   }).join("");
 
@@ -228,9 +167,5 @@ function renderKeyValueTable(value) {
  * @returns {string} 表示用HTML
  */
 function renderGenericObject(title, value) {
-  return `
-    <div class="card">
-      <div class="card-header">${escapeHtml(title)}</div>
-      <div class="card-body">${renderKeyValueTable(value)}</div>
-    </div>`;
+  return `<div class="card"><div class="card-header">${escapeHtml(title)}</div><div class="card-body">${renderKeyValueTable(value)}</div></div>`;
 }

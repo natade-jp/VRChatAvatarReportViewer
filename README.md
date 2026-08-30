@@ -1,45 +1,18 @@
 # VRChat Avatar Report Viewer
 
-`VRChat Avatar Report Exporter` が出力したJSONを、ブラウザ上で見やすく表示・比較するためのHTML5ツールです。
+[VRChat Avatar Report Exporter](https://github.com/natade-jp/VRChatAvatarReportExporter) が出力したJSONを、ブラウザ上で見やすく表示・比較するHTML5ツールです。
 
-VRM 0.x / VRM 1.0 / XAvatarなど、異なる経路でVRChat向けに変換したアバターの差分確認を想定しています。
-
-## 特徴
-
-- サーバー不要
-- HTML / CSS / JavaScriptのみ
-- 外部ライブラリなし
-- JSONはブラウザ内だけで処理
-- 1つのJSONをViewerとして表示
-- 2〜3個以上のJSONを比較
-- Summary比較
-- VRC Avatar Descriptor比較
-- VRC PhysBone比較
-- VRC PhysBone Collider比較
-- Material比較
-- Mesh比較
-- 差分のみ表示
-- Raw JSON表示
-- GitHub Pagesでそのまま公開可能
-
-## 対応するJSON
-
-以下のUnity Editor拡張が出力したJSONを想定しています。
-
-- VRChat Avatar Report Exporter
-- https://github.com/natade-jp/VRChatAvatarReportExporter
+VRM 0.x / VRM 1.0 / XAvatarなど、異なる変換経路で生成したVRChatアバターの比較を想定しています。
 
 ## 使い方
 
-### ローカルで使用
-
 `index.html` をブラウザで開きます。
 
-画面上部の「JSONを追加」またはドラッグ＆ドロップからAvatar Report JSONを読み込みます。
+「JSONを追加」またはドラッグ＆ドロップからAvatar Report JSONを読み込みます。
 
 ### Viewer
 
-JSONを1つ選択し、左側メニューから表示したい情報を選択します。
+1つのJSONを選択し、以下を表示できます。
 
 - Summary
 - Hierarchy
@@ -52,11 +25,9 @@ JSONを1つ選択し、左側メニューから表示したい情報を選択し
 - Environment
 - Raw JSON
 
-VRC PhysBoneは、Transforms / Forces / Limits / Collision / Stretch & Squish / Grab & Poseなどに分けて表示します。
-
 ### Compare
 
-2つ以上のJSONを読み込んで `Compare` を選択します。
+2つ以上のJSONを読み込み、`Compare` を選択します。
 
 比較カテゴリ:
 
@@ -68,56 +39,85 @@ VRC PhysBoneは、Transforms / Forces / Limits / Collision / Stretch & Squish / 
 - Mesh
 - 主要項目すべて
 
-「差分のみ表示」を有効にすると、同一のPropertyを非表示にできます。
+## 比較の考え方
 
-`Raw Propertyも比較` を有効にすると、`rawProperties` も比較対象へ含めます。
+変換方式が異なると、同じアバターでもRoot GameObject名やAsset Pathが変化します。
 
-## 比較キー
+例:
 
-単純な配列Indexではなく、できるだけ意味的なキーで対応付けます。
+```text
+vrm0 (VRChat)/Root/J_Bip_C_Hips
+vrm1(VRC_mt)/Root/J_Bip_C_Hips
+export/Root/J_Bip_C_Hips
+```
 
-### VRC PhysBone
+v0.2.0では、各レポートのAvatar Rootを除外して以下のように正規化します。
 
-主に以下を使用します。
+```text
+Root/J_Bip_C_Hips
+```
 
-1. `gameObjectPath`
-2. `rootTransform`
+そのうえで、Entityごとに異なる条件で対応付けます。
 
-### VRC PhysBone Collider
+### PhysBone
 
-主に以下を使用します。
+優先順位:
 
-1. `gameObjectPath`
-2. `rootTransform`
+1. Root Transformの相対Hierarchy Path完全一致
+2. Root Transform末尾Bone名の一致
+3. Component PathやParameterを補助情報として使用
+
+### PhysBone Collider
+
+優先順位:
+
+1. Root Transformの相対Hierarchy Path完全一致
+2. Root Transform末尾Bone名の一致
+3. Component Pathを補助情報として使用
 
 ### Material
 
-主に以下を使用します。
+Material名から以下のような変換方式固有Suffixを除外して比較します。
 
-1. `assetPath`
-2. Material名
-3. Shader名
+```text
+Accessory_CatEar_01_CLOTH_01 (Instance)
+Accessory_CatEar_01_CLOTH_01_MToon
+Accessory_CatEar_01_CLOTH_01
+```
+
+これらは同一候補として扱われます。
+
+名前だけで判断できない場合は、Texture構成やShaderも補助的に使用します。
 
 ### Mesh
 
-主にHierarchy PathまたはMesh名を使用します。
+以下を組み合わせて類似度を計算します。
 
-これにより、配列内の順番が変わっただけで大量の差分になることを避けます。
+- Avatar Root相対Hierarchy Path
+- GameObject名
+- Mesh名
+- 頂点数
+- 三角形数
+- Material構成
+
+VRM 0.xではMeshが統合され、VRM 1.0やXAvatarでは複数Meshに分割される場合があるため、必ず1対1で対応できるとは限りません。
+
+## 注意
+
+このツールの「Match率」は、同一Objectであることを保証する値ではありません。
+
+変換方式によってHierarchy自体が変更されるケースがあるため、対応候補を見つけるための補助情報として表示します。
+
+また、VRM 0.xで1つだったMeshがVRM 1.0やXAvatarで複数に分割されるようなケースは、単純な1対1比較では完全には表現できません。
 
 ## GitHub Pages
 
-このリポジトリは静的ファイルだけで構成されているため、GitHub Pagesでそのまま公開できます。
+静的HTML / CSS / JavaScriptのみで構成しているため、そのままGitHub Pagesで公開できます。
 
-GitHubリポジトリの:
-
-`Settings` → `Pages`
-
-から、公開元として通常は以下を選択します。
+`Settings` → `Pages` から通常は以下を選択します。
 
 - Branch: `main`
 - Folder: `/ (root)`
-
-保存後、GitHub PagesのURLから利用できます。
 
 ## ファイル構成
 
@@ -132,39 +132,17 @@ VRChatAvatarReportViewer/
 └─ js/
    ├─ app.js
    ├─ loader.js
+   ├─ matcher.js
    ├─ viewer.js
    ├─ compare.js
    └─ utils.js
 ```
 
-## プライバシー
+## Privacy
 
 読み込んだJSONはブラウザ内だけで処理します。
 
-このアプリ自体には、JSONを外部サーバーへ送信する処理はありません。
-
-ただし、GitHub Pagesなど第三者のWebサーバー上で公開して使用する場合、HTML/CSS/JavaScriptファイル自体はそのサーバーから配信されます。
-
-## 制限事項
-
-- Unity Objectを復元するためのツールではありません。
-- VRChat SDKやExporterのバージョンによってJSON構造が変わる場合があります。
-- MaterialやMeshなどの自動対応付けは完全ではありません。
-- 大きな`rawProperties`を複数比較すると、ブラウザの描画に時間がかかる場合があります。
-- JSON差分ではなく「アバター情報の比較」を目的としているため、すべての値を単純なPath単位で比較しているわけではありません。
-
-## 今後追加しやすい機能
-
-- 検索
-- Hierarchy Path絞り込み
-- Contact Sender / Receiver専用表示
-- Expressions Menu専用表示
-- Playable Layers専用比較
-- 比較結果のCSV出力
-- 比較結果のHTML保存
-- VRM 0.x / VRM 1.0 / XAvatarのラベル手動変更
-- 3列比較専用レイアウト
-- Propertyごとの差分件数表示
+外部サーバーへAvatar Report JSONを送信する処理はありません。
 
 ## License
 
