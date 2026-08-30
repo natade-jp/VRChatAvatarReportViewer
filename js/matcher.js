@@ -41,6 +41,51 @@ function normalizeAssetName(name) {
 }
 
 /**
+ * BlendShape名を比較用に正規化
+ * @param {string} name BlendShape名
+ * @returns {string} 正規化済みBlendShape名
+ */
+function normalizeBlendShapeName(name) {
+  return String(name || "").trim().toLowerCase();
+}
+
+/**
+ * SerializedPropertyNodeの値を数値として取得
+ * @param {*} node SerializedPropertyNode
+ * @returns {number|null} 数値
+ */
+function propertyNodeNumber(node) {
+  const value = propertyNodeValue(node);
+  const number = Number(value);
+  return Number.isFinite(number) ? number : null;
+}
+
+/**
+ * "(x, y, z)"形式のVector文字列を数値配列へ変換
+ * @param {*} value Vector値
+ * @returns {Array<number>|null} Vector配列
+ */
+function parseVector(value) {
+  if (Array.isArray(value)) {
+    const result = value.map(Number);
+    return result.every(Number.isFinite) ? result : null;
+  }
+
+  if (value && typeof value === "object") {
+    const keys = ["x", "y", "z", "w"].filter(key => key in value);
+    if (keys.length) {
+      const result = keys.map(key => Number(value[key]));
+      return result.every(Number.isFinite) ? result : null;
+    }
+  }
+
+  const matches = String(value ?? "").match(/-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g);
+  if (!matches?.length) return null;
+  const result = matches.map(Number);
+  return result.every(Number.isFinite) ? result : null;
+}
+
+/**
  * PhysBoneの比較キー候補を生成
  * @param {Object} report Avatar Report
  * @param {Object} item PhysBone
@@ -54,8 +99,34 @@ function physBoneFeatures(report, item) {
     root,
     leaf: pathLeaf(root).toLowerCase(),
     component,
-    parameter: String(propertyNodeValue(item?.parameter) || "").toLowerCase()
+    componentLeaf: pathLeaf(component).toLowerCase(),
+    parameter: String(propertyNodeValue(item?.parameter) || "").trim().toLowerCase()
   };
+}
+
+/**
+ * Colliderが実質的に属しているボーンPathを取得
+ * @param {Object} report Avatar Report
+ * @param {Object} item PhysBone Collider
+ * @returns {string} 実効対象ボーンPath
+ */
+function effectiveColliderBonePath(report, item) {
+  const explicitRoot = normalizeHierarchyPath(report, propertyNodeValue(item?.rootTransform));
+  if (explicitRoot) return explicitRoot;
+
+  const componentPath = normalizeHierarchyPath(report, item?.gameObjectPath);
+  if (!componentPath) return "";
+
+  const leaf = pathLeaf(componentPath);
+  const generatedMatch = leaf.match(/^physBoneCollider_(.+)_\d+$/i);
+  if (generatedMatch) {
+    const parent = componentPath.includes("/")
+      ? componentPath.slice(0, componentPath.lastIndexOf("/"))
+      : "";
+    return parent || generatedMatch[1];
+  }
+
+  return componentPath;
 }
 
 /**
@@ -65,13 +136,17 @@ function physBoneFeatures(report, item) {
  * @returns {Object} 比較用特徴量
  */
 function colliderFeatures(report, item) {
-  const root = normalizeHierarchyPath(report, propertyNodeValue(item?.rootTransform));
-  const component = normalizeHierarchyPath(report, item?.gameObjectPath);
+  const bonePath = effectiveColliderBonePath(report, item);
+  const radius = propertyNodeNumber(item?.radius);
+  const position = parseVector(propertyNodeValue(item?.position));
+  const shape = String(propertyNodeValue(item?.shapeType) || "").toLowerCase();
 
   return {
-    root,
-    leaf: pathLeaf(root).toLowerCase(),
-    component
+    bonePath,
+    boneLeaf: pathLeaf(bonePath).toLowerCase(),
+    radius,
+    position,
+    shape
   };
 }
 
@@ -82,7 +157,7 @@ function colliderFeatures(report, item) {
  */
 function materialFeatures(item) {
   const name = normalizeAssetName(item?.name);
-  const shader = String(item?.shader || "").toLowerCase();
+  const shader = String(item?.shader || item?.shaderName || "").toLowerCase();
   const textureNames = (item?.properties || [])
     .filter(prop => prop?.type === "Texture" && prop?.texture)
     .map(prop => normalizeAssetName(prop.texture.name || pathLeaf(prop.texture.assetPath)))
@@ -100,19 +175,50 @@ function materialFeatures(item) {
  */
 function meshFeatures(report, item) {
   const mesh = item?.mesh || {};
+  const normalizedPath = normalizeHierarchyPath(report, item?.path);
   const materialNames = (item?.materials || [])
     .map(material => normalizeAssetName(material?.name || material?.assetPath || material))
     .filter(Boolean)
     .sort();
+  const blendShapeNames = (item?.blendShapes || [])
+    .map(shape => normalizeBlendShapeName(shape?.name))
+    .filter(Boolean)
+    .sort();
 
   return {
-    path: normalizeHierarchyPath(report, item?.path),
-    leaf: pathLeaf(normalizeHierarchyPath(report, item?.path)).toLowerCase(),
+    path: normalizedPath,
+    leaf: pathLeaf(normalizedPath).toLowerCase(),
     meshName: normalizeAssetName(mesh?.name),
     vertices: Number(mesh?.vertexCount || 0),
     triangles: Number(mesh?.triangleCount || 0),
-    materials: materialNames
+    materials: materialNames,
+    blendShapes: blendShapeNames
   };
+}
+
+/**
+ * アバター全体のBlendShapeをMesh情報付きで列挙
+ * @param {Object} report Avatar Report
+ * @returns {Array<Object>} BlendShape一覧
+ */
+function collectBlendShapes(report) {
+  const result = [];
+
+  for (const renderer of report?.data?.skinnedMeshRenderers || []) {
+    const meshPath = normalizeHierarchyPath(report, renderer?.path);
+    const meshName = renderer?.mesh?.name || pathLeaf(meshPath);
+
+    for (const shape of renderer?.blendShapes || []) {
+      result.push({
+        ...shape,
+        sourceMeshPath: meshPath,
+        sourceMeshName: meshName,
+        normalizedName: normalizeBlendShapeName(shape?.name)
+      });
+    }
+  }
+
+  return result;
 }
 
 /**
@@ -134,14 +240,38 @@ function jaccard(left, right) {
 
 /**
  * 2つの数値の近さを0〜1で評価
- * @param {number} left 左値
- * @param {number} right 右値
+ * @param {number|null} left 左値
+ * @param {number|null} right 右値
  * @returns {number} 0〜1の類似度
  */
 function numericSimilarity(left, right) {
-  if (!left && !right) return 1;
-  const max = Math.max(Math.abs(left), Math.abs(right), 1);
+  if (left == null || right == null) return 0;
+  if (left === 0 && right === 0) return 1;
+  const max = Math.max(Math.abs(left), Math.abs(right), 1e-12);
   return clamp01(1 - Math.abs(left - right) / max);
+}
+
+/**
+ * 2つのVectorの近さを0〜1で評価
+ * @param {Array<number>|null} left 左Vector
+ * @param {Array<number>|null} right 右Vector
+ * @returns {number} 0〜1の類似度
+ */
+function vectorSimilarity(left, right) {
+  if (!left || !right || left.length !== right.length) return 0;
+
+  const distance = Math.sqrt(left.reduce((sum, value, index) => {
+    const delta = value - right[index];
+    return sum + delta * delta;
+  }, 0));
+
+  const scale = Math.max(
+    Math.sqrt(left.reduce((sum, value) => sum + value * value, 0)),
+    Math.sqrt(right.reduce((sum, value) => sum + value * value, 0)),
+    0.05
+  );
+
+  return clamp01(1 - distance / scale);
 }
 
 /**
@@ -157,11 +287,12 @@ function scorePhysBone(leftReport, left, rightReport, right) {
   const b = physBoneFeatures(rightReport, right);
 
   if (a.root && a.root === b.root) return 1;
-  if (a.leaf && a.leaf === b.leaf) return 0.94;
+  if (a.leaf && a.leaf === b.leaf) return 0.96;
+  if (a.component && a.component === b.component) return 0.93;
+  if (a.componentLeaf && a.componentLeaf === b.componentLeaf) return 0.88;
 
   let score = 0;
-  if (a.component && a.component === b.component) score += 0.35;
-  if (a.parameter && a.parameter === b.parameter) score += 0.15;
+  if (a.parameter && a.parameter === b.parameter) score += 0.4;
   return score;
 }
 
@@ -177,10 +308,16 @@ function scoreCollider(leftReport, left, rightReport, right) {
   const a = colliderFeatures(leftReport, left);
   const b = colliderFeatures(rightReport, right);
 
-  if (a.root && a.root === b.root) return 1;
-  if (a.leaf && a.leaf === b.leaf) return 0.9;
-  if (a.component && a.component === b.component) return 0.5;
-  return 0;
+  let boneScore = 0;
+  if (a.bonePath && a.bonePath === b.bonePath) boneScore = 0.72;
+  else if (a.boneLeaf && a.boneLeaf === b.boneLeaf) boneScore = 0.64;
+  else return 0;
+
+  const radiusScore = numericSimilarity(a.radius, b.radius) * 0.16;
+  const positionScore = vectorSimilarity(a.position, b.position) * 0.12;
+
+  // ShapeはConverter間でSphere/Capsuleへ変換されるため、マッチ条件には強く使わない。
+  return clamp01(boneScore + radiusScore + positionScore);
 }
 
 /**
@@ -196,8 +333,8 @@ function scoreMaterial(left, right) {
   if (a.name && a.name === b.name) return 1;
 
   let score = 0;
-  score += jaccard(a.textureNames, b.textureNames) * 0.65;
-  if (a.shader && a.shader === b.shader) score += 0.2;
+  score += jaccard(a.textureNames, b.textureNames) * 0.7;
+  if (a.shader && a.shader === b.shader) score += 0.15;
   return clamp01(score);
 }
 
@@ -213,19 +350,44 @@ function scoreMesh(leftReport, left, rightReport, right) {
   const a = meshFeatures(leftReport, left);
   const b = meshFeatures(rightReport, right);
 
-  let score = 0;
-  if (a.path && a.path === b.path) score += 0.45;
-  else if (a.leaf && a.leaf === b.leaf) score += 0.35;
+  // Face / Hair / Bodyなど同じGameObject名を最優先。
+  if (a.leaf && a.leaf === b.leaf) {
+    return clamp01(
+      0.72
+      + numericSimilarity(a.vertices, b.vertices) * 0.08
+      + numericSimilarity(a.triangles, b.triangles) * 0.07
+      + jaccard(a.materials, b.materials) * 0.05
+      + jaccard(a.blendShapes, b.blendShapes) * 0.08
+    );
+  }
 
-  if (a.meshName && a.meshName === b.meshName) score += 0.2;
-  score += numericSimilarity(a.vertices, b.vertices) * 0.15;
-  score += numericSimilarity(a.triangles, b.triangles) * 0.1;
-  score += jaccard(a.materials, b.materials) * 0.1;
+  if (a.path && a.path === b.path) return 0.92;
+  if (a.meshName && a.meshName === b.meshName) return 0.86;
+
+  let score = 0;
+  score += numericSimilarity(a.vertices, b.vertices) * 0.2;
+  score += numericSimilarity(a.triangles, b.triangles) * 0.15;
+  score += jaccard(a.materials, b.materials) * 0.25;
+  score += jaccard(a.blendShapes, b.blendShapes) * 0.25;
   return clamp01(score);
 }
 
 /**
- * 基準レポートを中心に複数レポートのEntityを対応付け
+ * BlendShape同士の類似度を計算
+ * @param {Object} leftReport 左レポート
+ * @param {Object} left 左BlendShape
+ * @param {Object} rightReport 右レポート
+ * @param {Object} right 右BlendShape
+ * @returns {number} 0〜1の類似度
+ */
+function scoreBlendShape(leftReport, left, rightReport, right) {
+  const a = normalizeBlendShapeName(left?.name || left?.normalizedName);
+  const b = normalizeBlendShapeName(right?.name || right?.normalizedName);
+  return a && a === b ? 1 : 0;
+}
+
+/**
+ * Entityを既存グループの全メンバーと比較して複数レポート間で対応付け
  * @param {Array} reports 比較対象レポート
  * @param {Function} collectionSelector Entity配列取得関数
  * @param {Function} scorer 類似度計算関数
@@ -233,50 +395,50 @@ function scoreMesh(leftReport, left, rightReport, right) {
  * @returns {Array<Object>} 対応付けグループ
  */
 function matchCollections(reports, collectionSelector, scorer, threshold = 0.75) {
-  if (!reports.length) return [];
-
+  const groups = [];
   const collections = reports.map(report => collectionSelector(report) || []);
-  const groups = collections[0].map((item, index) => ({
-    items: reports.map((_, reportIndex) => reportIndex === 0 ? item : null),
-    scores: reports.map((_, reportIndex) => reportIndex === 0 ? 1 : null),
-    baseIndex: index
-  }));
 
-  for (let reportIndex = 1; reportIndex < reports.length; reportIndex++) {
-    const used = new Set();
-
-    for (const group of groups) {
-      const base = group.items[0];
-      let bestIndex = -1;
+  for (let reportIndex = 0; reportIndex < reports.length; reportIndex++) {
+    for (const item of collections[reportIndex]) {
+      let bestGroup = null;
       let bestScore = -1;
 
-      collections[reportIndex].forEach((candidate, candidateIndex) => {
-        if (used.has(candidateIndex)) return;
-        const score = scorer(reports[0], base, reports[reportIndex], candidate);
+      for (const group of groups) {
+        if (group.items[reportIndex] != null) continue;
+
+        const memberScores = [];
+        group.items.forEach((member, memberReportIndex) => {
+          if (member == null || memberReportIndex === reportIndex) return;
+          memberScores.push(
+            scorer(
+              reports[memberReportIndex],
+              member,
+              reports[reportIndex],
+              item
+            )
+          );
+        });
+
+        const score = memberScores.length ? Math.max(...memberScores) : 0;
         if (score > bestScore) {
           bestScore = score;
-          bestIndex = candidateIndex;
+          bestGroup = group;
         }
-      });
+      }
 
-      if (bestIndex >= 0 && bestScore >= threshold) {
-        group.items[reportIndex] = collections[reportIndex][bestIndex];
-        group.scores[reportIndex] = bestScore;
-        used.add(bestIndex);
+      if (bestGroup && bestScore >= threshold) {
+        bestGroup.items[reportIndex] = item;
+        bestGroup.scores[reportIndex] = bestScore;
+      } else {
+        const group = {
+          items: reports.map(() => null),
+          scores: reports.map(() => null)
+        };
+        group.items[reportIndex] = item;
+        group.scores[reportIndex] = 1;
+        groups.push(group);
       }
     }
-
-    collections[reportIndex].forEach((item, index) => {
-      if (used.has(index)) return;
-      const group = {
-        items: reports.map(() => null),
-        scores: reports.map(() => null),
-        baseIndex: null
-      };
-      group.items[reportIndex] = item;
-      group.scores[reportIndex] = 1;
-      groups.push(group);
-    });
   }
 
   return groups;
@@ -290,9 +452,9 @@ function matchCollections(reports, collectionSelector, scorer, threshold = 0.75)
  * @returns {string} 表示名
  */
 function matchedEntityLabel(type, reports, group) {
-  const entry = group.items.find(Boolean);
   const reportIndex = group.items.findIndex(Boolean);
-  const report = reports[reportIndex];
+  const entry = reportIndex >= 0 ? group.items[reportIndex] : null;
+  const report = reportIndex >= 0 ? reports[reportIndex] : null;
 
   if (type === "physbone") {
     const root = normalizeHierarchyPath(report, propertyNodeValue(entry?.rootTransform));
@@ -300,12 +462,12 @@ function matchedEntityLabel(type, reports, group) {
   }
 
   if (type === "collider") {
-    const root = normalizeHierarchyPath(report, propertyNodeValue(entry?.rootTransform));
-    return root || normalizeHierarchyPath(report, entry?.gameObjectPath) || "PhysBone Collider";
+    return effectiveColliderBonePath(report, entry) || "PhysBone Collider";
   }
 
   if (type === "material") return entry?.name || "Material";
-  if (type === "mesh") return normalizeHierarchyPath(report, entry?.path) || entry?.mesh?.name || "Mesh";
+  if (type === "mesh") return pathLeaf(normalizeHierarchyPath(report, entry?.path)) || entry?.mesh?.name || "Mesh";
+  if (type === "blendshape") return entry?.name || "BlendShape";
   return "Item";
 }
 
@@ -315,7 +477,9 @@ function matchedEntityLabel(type, reports, group) {
  * @returns {number|null} 平均類似度
  */
 function averageMatchScore(group) {
-  const scores = group.scores.filter(score => typeof score === "number");
-  if (scores.length <= 1) return null;
+  const scores = group.scores.filter(score => typeof score === "number" && score < 1);
+  if (!scores.length) {
+    return group.items.filter(Boolean).length >= 2 ? 1 : null;
+  }
   return scores.reduce((sum, value) => sum + value, 0) / scores.length;
 }

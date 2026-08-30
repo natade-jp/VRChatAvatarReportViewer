@@ -36,7 +36,8 @@ VRM 0.x / VRM 1.0 / XAvatarなど、異なる変換経路で生成したVRChat�
 - PhysBone
 - PhysBone Collider
 - Material
-- Mesh
+- Mesh + BlendShape
+- BlendShape
 - 主要項目すべて
 
 ## 比較の考え方

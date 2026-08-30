@@ -10,7 +10,7 @@ function renderComparison(reports, category, options) {
     return '<div class="empty-message">比較するには2つ以上のJSONを読み込んでください</div>';
   }
 
-  const note = `<div class="note">Avatar Root名は比較キーから除外します。PhysBone / Collider / Material / Meshは完全一致だけではなく、内容から同一候補を対応付けます。</div>`;
+  const note = `<div class="note">Avatar Root名は比較キーから除外します。Entityは先頭レポート固定ではなく、読み込んだ全レポートの候補同士を対応付けます。</div>`;
 
   let body = "";
   switch (category) {
@@ -22,11 +22,11 @@ function renderComparison(reports, category, options) {
       break;
     case "physbones":
       body = compareMatchedCollection(reports, "VRC PhysBone", "physbone",
-        report => report.data?.vrchat?.physBones || [], scorePhysBone, 0.8, options);
+        report => report.data?.vrchat?.physBones || [], scorePhysBone, 0.82, options);
       break;
     case "physbonecolliders":
       body = compareMatchedCollection(reports, "VRC PhysBone Collider", "collider",
-        report => report.data?.vrchat?.physBoneColliders || [], scoreCollider, 0.78, options);
+        report => report.data?.vrchat?.physBoneColliders || [], scoreCollider, 0.72, options);
       break;
     case "materials":
       body = compareMatchedCollection(reports, "Material", "material",
@@ -34,8 +34,10 @@ function renderComparison(reports, category, options) {
         (_lr, left, _rr, right) => scoreMaterial(left, right), 0.72, options);
       break;
     case "meshes":
-      body = compareMatchedCollection(reports, "Skinned Mesh", "mesh",
-        report => report.data?.skinnedMeshRenderers || [], scoreMesh, 0.62, options);
+      body = compareMeshesAndBlendShapes(reports, options);
+      break;
+    case "blendshapes":
+      body = compareBlendShapes(reports, options);
       break;
     case "all":
       body = [
@@ -44,8 +46,7 @@ function renderComparison(reports, category, options) {
         compareMatchedCollection(reports, "Material", "material",
           report => report.data?.materials || [],
           (_lr, left, _rr, right) => scoreMaterial(left, right), 0.72, options),
-        compareMatchedCollection(reports, "Skinned Mesh", "mesh",
-          report => report.data?.skinnedMeshRenderers || [], scoreMesh, 0.62, options)
+        compareMeshesAndBlendShapes(reports, options)
       ].join("");
       break;
     default:
@@ -62,29 +63,36 @@ function renderComparison(reports, category, options) {
  * @returns {string} 表示用HTML
  */
 function compareSummary(reports, options) {
-  const normalized = reports.map(report => normalizeSummary(report.data?.summary || {}));
-  const flattened = normalized.map(flattenObject);
-  const keys = [...new Set(flattened.flatMap(item => Object.keys(item)))].sort();
+  const scalarKeys = [...new Set(
+    reports.flatMap(report =>
+      Object.entries(report.data?.summary || {})
+        .filter(([, value]) => value == null || typeof value !== "object")
+        .map(([key]) => key)
+    )
+  )].sort();
 
-  return renderComparisonTable("Summary", reports, keys,
-    (reportIndex, key) => flattened[reportIndex][key], options);
-}
+  const componentTypes = [...new Set(
+    reports.flatMap(report =>
+      (report.data?.summary?.componentTypes || []).map(item => item.type)
+    )
+  )].sort();
 
-/**
- * Summaryの配列を意味的なキーへ正規化
- * @param {Object} summary Summary
- * @returns {Object} 正規化済みSummary
- */
-function normalizeSummary(summary) {
-  const copy = JSON.parse(JSON.stringify(summary || {}));
-  if (Array.isArray(copy.componentTypes)) {
-    const map = {};
-    for (const item of copy.componentTypes) {
-      map[item.type || "Unknown"] = item.count;
-    }
-    copy.componentTypes = map;
+  const rows = scalarKeys.map(key => ({
+    label: key,
+    values: reports.map(report => report.data?.summary?.[key])
+  }));
+
+  for (const type of componentTypes) {
+    rows.push({
+      label: `componentTypes.${type}`,
+      values: reports.map(report => {
+        const item = (report.data?.summary?.componentTypes || []).find(entry => entry.type === type);
+        return item?.count ?? 0;
+      })
+    });
   }
-  return copy;
+
+  return renderValueRowsTable("Summary", reports, rows, options);
 }
 
 /**
@@ -97,9 +105,9 @@ function compareVRChat(reports, options) {
   return [
     compareDescriptors(reports, options),
     compareMatchedCollection(reports, "VRC PhysBone", "physbone",
-      report => report.data?.vrchat?.physBones || [], scorePhysBone, 0.8, options),
+      report => report.data?.vrchat?.physBones || [], scorePhysBone, 0.82, options),
     compareMatchedCollection(reports, "VRC PhysBone Collider", "collider",
-      report => report.data?.vrchat?.physBoneColliders || [], scoreCollider, 0.78, options)
+      report => report.data?.vrchat?.physBoneColliders || [], scoreCollider, 0.72, options)
   ].join("");
 }
 
@@ -118,6 +126,123 @@ function compareDescriptors(reports, options) {
 
   return renderComparisonTable("VRC Avatar Descriptor", reports, keys,
     (reportIndex, key) => flat[reportIndex][key], options);
+}
+
+/**
+ * MeshとBlendShapeをまとめて比較
+ * @param {Array} reports 比較対象レポート
+ * @param {Object} options 比較オプション
+ * @returns {string} 表示用HTML
+ */
+function compareMeshesAndBlendShapes(reports, options) {
+  return [
+    compareMatchedCollection(reports, "Skinned Mesh", "mesh",
+      report => report.data?.skinnedMeshRenderers || [], scoreMesh, 0.62, options),
+    compareBlendShapes(reports, options)
+  ].join("");
+}
+
+/**
+ * アバター全体のBlendShapeを名前ベースで比較
+ * @param {Array} reports 比較対象レポート
+ * @param {Object} options 比較オプション
+ * @returns {string} 表示用HTML
+ */
+function compareBlendShapes(reports, options) {
+  const groups = matchCollections(
+    reports,
+    collectBlendShapes,
+    scoreBlendShape,
+    1
+  );
+
+  if (!groups.length) {
+    return '<div class="card"><div class="card-header">BlendShape</div><div class="card-body empty-message">比較対象がありません</div></div>';
+  }
+
+  const matched = groups.filter(group => group.items.filter(Boolean).length >= 2).length;
+  const allReports = groups.filter(group => group.items.every(Boolean)).length;
+  const partial = groups.length - allReports;
+
+  const summary = `<div class="match-summary">
+    <span class="match-badge good">複数レポート共通 ${matched}</span>
+    <span class="match-badge good">全レポート共通 ${allReports}</span>
+    <span class="match-badge ${partial ? "warn" : "good"}">一部のみ ${partial}</span>
+  </div>`;
+
+  const body = groups
+    .sort((a, b) => matchedEntityLabel("blendshape", reports, a)
+      .localeCompare(matchedEntityLabel("blendshape", reports, b), undefined, { sensitivity: "base" }))
+    .map(group => {
+      const label = matchedEntityLabel("blendshape", reports, group);
+      const rows = buildBlendShapeRows(reports, group);
+      const table = renderValueRowsTable(label, reports, rows, options, false);
+      const present = group.items.filter(Boolean).length;
+      const badge = present === reports.length
+        ? '<span class="match-badge good">全てに存在</span>'
+        : `<span class="match-badge warn">${present}/${reports.length} に存在</span>`;
+
+      return `<details><summary>${escapeHtml(label)} ${badge}</summary><div class="details-content">${table}</div></details>`;
+    }).join("");
+
+  return `<div class="card"><div class="card-header">BlendShape <span class="badge">${groups.length}</span></div><div class="card-body">${summary}${body}</div></div>`;
+}
+
+/**
+ * BlendShape比較用の行を生成
+ * @param {Array} reports 比較対象レポート
+ * @param {Object} group BlendShape対応付けグループ
+ * @returns {Array<Object>} 比較行
+ */
+function buildBlendShapeRows(reports, group) {
+  const value = (item, getter) => item ? getter(item) : undefined;
+
+  const rows = [
+    {
+      label: "存在",
+      values: group.items.map(item => item ? "あり" : "なし")
+    },
+    {
+      label: "Mesh",
+      values: group.items.map(item => value(item, shape => shape.sourceMeshPath || shape.sourceMeshName))
+    },
+    {
+      label: "実際の名前",
+      values: group.items.map(item => value(item, shape => shape.name))
+    },
+    {
+      label: "currentWeight",
+      values: group.items.map(item => value(item, shape => shape.currentWeight))
+    },
+    {
+      label: "frameCount",
+      values: group.items.map(item => value(item, shape => shape.frameCount))
+    }
+  ];
+
+  const maxFrames = Math.max(0, ...group.items.map(item => item?.frames?.length || 0));
+  for (let frameIndex = 0; frameIndex < maxFrames; frameIndex++) {
+    const prefix = `frames[${frameIndex}]`;
+    for (const field of [
+      "weight",
+      "affectedVertexCount",
+      "affectedNormalCount",
+      "affectedTangentCount",
+      "maxVertexDelta",
+      "averageAffectedVertexDelta",
+      "maxNormalDelta",
+      "maxTangentDelta",
+      "hasNormalDelta",
+      "hasTangentDelta"
+    ]) {
+      rows.push({
+        label: `${prefix}.${field}`,
+        values: group.items.map(item => item?.frames?.[frameIndex]?.[field])
+      });
+    }
+  }
+
+  return rows;
 }
 
 /**
@@ -150,7 +275,7 @@ function compareMatchedCollection(reports, title, type, collectionSelector, scor
     const label = matchedEntityLabel(type, reports, group);
     const score = averageMatchScore(group);
     const normalized = group.items.map((item, index) =>
-      normalizeComparableObject(reports[index], item, options));
+      normalizeComparableObject(reports[index], prepareEntityForComparison(type, reports[index], item), options));
     const flat = normalized.map(item => flattenObject(item || {}));
     const keys = [...new Set(flat.flatMap(item => Object.keys(item)))].sort();
 
@@ -161,10 +286,39 @@ function compareMatchedCollection(reports, title, type, collectionSelector, scor
     const table = renderComparisonTable(label, reports, keys,
       (reportIndex, key) => flat[reportIndex][key], options, false);
 
-    return `<details open><summary>${escapeHtml(label)} ${badge}</summary><div class="details-content">${table}</div></details>`;
+    return `<details><summary>${escapeHtml(label)} ${badge}</summary><div class="details-content">${table}</div></details>`;
   }).join("");
 
   return `<div class="card"><div class="card-header">${escapeHtml(title)} <span class="badge">${groups.length}</span></div><div class="card-body">${summary}${body}</div></div>`;
+}
+
+/**
+ * Entity種別固有の比較補助情報を追加
+ * @param {string} type Entity種別
+ * @param {Object} report Avatar Report
+ * @param {Object|null} item Entity
+ * @returns {Object|null} 比較用Entity
+ */
+function prepareEntityForComparison(type, report, item) {
+  if (!item) return null;
+
+  const copy = typeof structuredClone === "function"
+    ? structuredClone(item)
+    : JSON.parse(JSON.stringify(item));
+
+  if (type === "collider") {
+    copy.effectiveBonePath = effectiveColliderBonePath(report, item);
+  }
+
+  if (type === "mesh") {
+    copy.relativePath = normalizeHierarchyPath(report, item.path);
+  }
+
+  if (type === "physbone") {
+    copy.relativeGameObjectPath = normalizeHierarchyPath(report, item.gameObjectPath);
+  }
+
+  return copy;
 }
 
 /**
@@ -230,6 +384,39 @@ function normalizeNode(report, value, keyName) {
 }
 
 /**
+ * 値配列から共通比較テーブルを生成
+ * @param {string} title 比較タイトル
+ * @param {Array} reports 比較対象レポート
+ * @param {Array<Object>} rows 比較行
+ * @param {Object} options 比較オプション
+ * @param {boolean} wrapCard Cardで囲むか
+ * @returns {string} 表示用HTML
+ */
+function renderValueRowsTable(title, reports, rows, options, wrapCard = true) {
+  const renderedRows = [];
+
+  for (const row of rows) {
+    const normalized = row.values.map(stableStringify);
+    const same = normalized.every(value => value === normalized[0]);
+
+    if (options.differencesOnly && same) continue;
+
+    renderedRows.push(`<tr>
+      <th>${escapeHtml(row.label)}</th>
+      ${row.values.map(value => `<td class="${same ? "same" : "changed"}">${escapeHtml(formatValue(value))}</td>`).join("")}
+    </tr>`);
+  }
+
+  const table = renderedRows.length
+    ? `<table class="compare-table"><thead><tr><th>Property</th>${reports.map(report => `<th>${escapeHtml(report.label)}</th>`).join("")}</tr></thead><tbody>${renderedRows.join("")}</tbody></table>`
+    : '<div class="empty-message">差分はありません</div>';
+
+  return wrapCard
+    ? `<div class="card"><div class="card-header">${escapeHtml(title)}</div><div class="card-body">${table}</div></div>`
+    : table;
+}
+
+/**
  * 共通比較テーブルを生成
  * @param {string} title 比較タイトル
  * @param {Array} reports 比較対象レポート
@@ -240,26 +427,9 @@ function normalizeNode(report, value, keyName) {
  * @returns {string} 表示用HTML
  */
 function renderComparisonTable(title, reports, keys, valueGetter, options, wrapCard = true) {
-  const rows = [];
-
-  for (const key of keys) {
-    const values = reports.map((_, index) => valueGetter(index, key));
-    const normalized = values.map(stableStringify);
-    const same = normalized.every(value => value === normalized[0]);
-
-    if (options.differencesOnly && same) continue;
-
-    rows.push(`<tr>
-      <th>${escapeHtml(key)}</th>
-      ${values.map(value => `<td class="${same ? "same" : "changed"}">${escapeHtml(formatValue(value))}</td>`).join("")}
-    </tr>`);
-  }
-
-  const table = rows.length
-    ? `<table class="compare-table"><thead><tr><th>Property</th>${reports.map(report => `<th>${escapeHtml(report.label)}</th>`).join("")}</tr></thead><tbody>${rows.join("")}</tbody></table>`
-    : '<div class="empty-message">差分はありません</div>';
-
-  return wrapCard
-    ? `<div class="card"><div class="card-header">${escapeHtml(title)}</div><div class="card-body">${table}</div></div>`
-    : table;
+  const rows = keys.map(key => ({
+    label: key,
+    values: reports.map((_, index) => valueGetter(index, key))
+  }));
+  return renderValueRowsTable(title, reports, rows, options, wrapCard);
 }

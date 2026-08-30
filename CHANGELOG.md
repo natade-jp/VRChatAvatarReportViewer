@@ -2,6 +2,24 @@
 
 このプロジェクトの主な変更内容を記録します。
 
+## 0.3.0
+
+- Summary比較を専用処理へ変更し、数値項目とComponent型別件数を確実に比較
+- 3-way Entity Matchingを先頭レポート固定方式から全レポート相互比較方式へ変更
+- VRM 0.xに対応Meshが存在しない場合でも、VRM 1.0とXAvatarのFace / Hairなどを同一グループへ対応付け可能に変更
+- VRC PhysBone Colliderの実効対象ボーンを判定する処理を追加
+- `rootTransform` が未設定の場合はComponent Pathを対象ボーンとして使用
+- XAvatarの `physBoneCollider_<BoneName>_<Index>` 形式では親ボーンを実効対象として使用
+- 同じボーンに複数Colliderがある場合はRadiusとPositionの類似度を使って対応付け
+- Converter間でSphere / Capsuleが変化する場合があるためShape Typeを強いマッチ条件から除外
+- Mesh比較の名前一致を強化し、Face / Hair / Bodyなど同名Rendererを優先して対応付け
+- Mesh比較カテゴリにBlendShape比較を追加
+- BlendShapeをアバター全体から収集し、格納Meshが異なっていても名前で比較可能に変更
+- BlendShape名を大文字小文字と末尾空白を無視して比較
+- BlendShapeごとに存在有無、格納Mesh、実際の名前、Weight、Frame数、Frame統計を比較
+- BlendShape専用比較カテゴリを追加
+- 比較画面で全レポート共通BlendShape数と一部のみ存在するBlendShape数を表示
+
 ## 0.2.0
 
 - 実際のVRM 0.x / VRM 1.0 / XAvatarのAvatar Report JSONを基準に比較処理を再設計
